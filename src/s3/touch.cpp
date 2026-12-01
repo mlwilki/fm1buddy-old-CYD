@@ -290,7 +290,7 @@ int touch::read(Point* out, int max) {
   int ry = med3(ys[0], ys[1], ys[2]);
   // Portrait pixels (240x320) matching display::toScreen(): x = py, y = 239 - px
   out[0].x = (int16_t)constrain(239 - (rx - 300) * 239 / 3500, 0, 239);
-  out[0].y = (int16_t)constrain(((4095 - ry) - 300) * 319 / 3500, 0, 319);
+  out[0].y = (int16_t)constrain((ry - 300) * 319 / 3500, 0, 319);
   out[0].id = 0;
   out[0].weight = (uint8_t)constrain((z - 300) / 10, 16, 255);
   out[0].area = 2;
