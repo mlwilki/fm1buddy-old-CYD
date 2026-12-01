@@ -80,13 +80,27 @@ static bool start(Kind k, void (*fn)(void*)) {
   running = true;
   // (the Hub's list and a download use ~4 KB of stack, TLS's handshake included: the rest, more. With no PSRAM
   // every KB counts while Wi-Fi and TLS are up)
-  hal::spawn(fn, 0, lowMemory && (k == HUB || k == DOWNLOAD) ? 8192 : 16384);
+  uint32_t stack = 16384;
+  if (lowMemory) {
+    if (k == SCAN || k == JOIN) {
+      stack = 4096;
+    } else {
+      stack = 8192;
+    }
+  }
+  if (!hal::spawn(fn, 0, stack)) {
+    running = false;
+    error = "Not enough memory";
+    return false;
+  }
   return true;
 }
 
 static void finish(bool good) {
-  if (lowMemory && (kind == HUB || kind == DOWNLOAD)) {
-    hal::wifiOff();  // (Wi-Fi kept on holds ~30 KB of the internal RAM: joining again takes a few seconds)
+  if (lowMemory && (kind == HUB || kind == DOWNLOAD || kind == SCAN)) {
+    if (!hal::wifiOn()) {
+      hal::wifiOff();  // (Wi-Fi kept on holds ~30 KB of the internal RAM: joining again takes a few seconds)
+    }
   }
   hal::log("job: %s %s%s%s", NAMES[(int)kind], good ? "done" : "failed", good ? "" : ": ", good ? "" : error.c_str());
   ok = good;

@@ -186,5 +186,5 @@ uint32_t audioRead(uint8_t* out, uint32_t max);  // what's waiting, up to max by
 uint32_t audioLost();                            // packets that never came, since it started
 
 // run fn on a thread of its own (on the board: with that much stack, at that priority; 1 is a job's)
-void spawn(void (*fn)(void*), void* arg, uint32_t stack = 16384, int priority = 1);
+bool spawn(void (*fn)(void*), void* arg, uint32_t stack = 16384, int priority = 1);
 }  // namespace hal

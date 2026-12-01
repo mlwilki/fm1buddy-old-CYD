@@ -291,8 +291,11 @@ static void joined() {
     return;
   }
   if (jobs::ok) {
+    const char* p = lv_textarea_get_text(ta);
     strncpy(settings.ssid, ssid.c_str(), sizeof settings.ssid - 1);
-    strncpy(settings.pass, lv_textarea_get_text(ta), sizeof settings.pass - 1);
+    settings.ssid[sizeof settings.ssid - 1] = 0;
+    strncpy(settings.pass, p ? p : "", sizeof settings.pass - 1);
+    settings.pass[sizeof settings.pass - 1] = 0;
     settingsSave();
     toast("Joined, and saved.");
     go(wifiPage);
@@ -310,7 +313,13 @@ static void showJoin() {
 }
 
 static void keys(lv_event_t*) {
-  if (!jobs::join(ssid.c_str(), lv_textarea_get_text(ta))) {
+  const char* p = lv_textarea_get_text(ta);
+  strncpy(settings.ssid, ssid.c_str(), sizeof settings.ssid - 1);
+  settings.ssid[sizeof settings.ssid - 1] = 0;
+  strncpy(settings.pass, p ? p : "", sizeof settings.pass - 1);
+  settings.pass[sizeof settings.pass - 1] = 0;
+  settingsSave();
+  if (!jobs::join(ssid.c_str(), settings.pass)) {
     toast("Busy: try again in a moment.", true);
   }
 }

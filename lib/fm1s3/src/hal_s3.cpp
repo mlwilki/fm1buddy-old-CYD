@@ -121,17 +121,18 @@ static void writeLine(const char* line, uint32_t ms) {
     early->emplace_back(ms, line);
     return;
   }
-  if (!logToSd) {
 #if !CONFIG_IDF_TARGET_ESP32S3
-    if (!board::bridgeActive()) {
-      Serial.println(line);
-    }
-#else
+  if (!board::bridgeActive()) {
     Serial.println(line);
+  }
+#else
+  Serial.println(line);
 #endif
-  } else if (FILE* f = fopen(logFile, "a")) {
-    fprintf(f, "%7.1f %s\n", ms / 1000.0, line);
-    fclose(f);
+  if (logToSd) {
+    if (FILE* f = fopen(logFile, "a")) {
+      fprintf(f, "%7.1f %s\n", ms / 1000.0, line);
+      fclose(f);
+    }
   }
 }
 
@@ -228,6 +229,7 @@ static void earlyLines() {
 }
 
 static void tlsKeep();  // (HTTPS, below)
+static void tlsFree();
 
 void board::begin() {
   mainTask = xTaskGetCurrentTaskHandle();
@@ -509,10 +511,13 @@ void hal::backlight(uint8_t percent) {
 
 // --------------------------------------------------------------------------------------------- Wi-Fi ---
 bool hal::wifiScan(std::vector<Ap>& out) {
+  tlsFree();
   board::blePause(true);  // both don't fit
   radio = true;
   WiFi.mode(WIFI_STA);
+  hal::log("wifi: scan starting (%u KB free)", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
   int n = WiFi.scanNetworks();
+  hal::log("wifi: scan found %d networks (%u KB free)", n, (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
   out.clear();
   for (int i = 0; i < n; i++) {
     String s = WiFi.SSID(i);
@@ -528,29 +533,41 @@ bool hal::wifiScan(std::vector<Ap>& out) {
   }
   WiFi.scanDelete();
   std::sort(out.begin(), out.end(), [](const Ap& a, const Ap& b) { return a.rssi > b.rssi; });
+  if (!wifiUp) {
+    WiFi.disconnect(true);
+    WiFi.mode(WIFI_OFF);
+    radio = false;
+    board::blePause(false);
+  }
+  tlsKeep();
   return n >= 0;
 }
 
 bool hal::wifiJoin(const char* ssid, const char* pass, std::string& err) {
-  hal::log("wifi: %u KB internal RAM free", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
+  tlsFree();
+  hal::log("wifi: joining %s (%u KB free)", ssid, (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
   board::blePause(true);
   radio = true;
+  WiFi.disconnect(true);
   WiFi.mode(WIFI_STA);
   WiFi.begin(ssid, pass);
   for (uint32_t t = ::millis(); ::millis() - t < 15000; delay(50)) {
     wl_status_t s = WiFi.status();
     if (s == WL_CONNECTED) {
       wifiUp = true;
+      hal::log("wifi: connected to %s (IP: %s)", ssid, WiFi.localIP().toString().c_str());
       return true;
     }
-    if (s == WL_CONNECT_FAILED || s == WL_NO_SSID_AVAIL) {
+    if (::millis() - t > 1000 && (s == WL_CONNECT_FAILED || s == WL_NO_SSID_AVAIL)) {
       break;
     }
   }
   wl_status_t s = WiFi.status();
+  hal::log("wifi: join failed (status %d)", (int)s);
   err = std::string(s == WL_NO_SSID_AVAIL ? "Can't find " : "Can't join ") + ssid +
         (s == WL_NO_SSID_AVAIL ? "." : ": check the password.");
   wifiOff();
+  tlsKeep();
   return false;
 }
 
@@ -572,18 +589,28 @@ bool hal::wifiOn() {
 // ---------------------------------------------------------------------------------------------- HTTPS ---
 // A board with no PSRAM: TLS's buffers (two of ~17 KB, each in one piece) don't fit once Wi-Fi's own blocks have split
 // the internal RAM. So room for them is kept in one piece from power-on, and let go just as a connection opens
+#if defined(CYD_ESP32)
+#define TLS_ROOM 0
+#else
 #define TLS_ROOM (40 * 1024)
+#endif
 static void* tlsRoom;
 
 static void tlsKeep() {
+#if !defined(CYD_ESP32)
   if (lowMemory && !tlsRoom) {
     tlsRoom = heap_caps_malloc(TLS_ROOM, MALLOC_CAP_INTERNAL);
   }
+#endif
 }
 
 static void tlsFree() {
-  free(tlsRoom);
-  tlsRoom = 0;
+#if !defined(CYD_ESP32)
+  if (tlsRoom) {
+    free(tlsRoom);
+    tlsRoom = 0;
+  }
+#endif
 }
 
 static esp_err_t onEvent(esp_http_client_event_t* e) {
@@ -876,6 +903,13 @@ static void trampoline(void* p) {
   vTaskDelete(0);
 }
 
-void hal::spawn(void (*fn)(void*), void* arg, uint32_t stack, int priority) {
-  xTaskCreatePinnedToCore(trampoline, "job", stack, new Spawn{fn, arg}, priority, 0, 0);
+bool hal::spawn(void (*fn)(void*), void* arg, uint32_t stack, int priority) {
+  Spawn* sp = new Spawn{fn, arg};
+  if (xTaskCreatePinnedToCore(trampoline, "job", stack, sp, priority, 0, 0) != pdPASS) {
+    delete sp;
+    hal::log("job: spawn failed (stack %u, free %u)", (unsigned)stack,
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    return false;
+  }
+  return true;
 }
