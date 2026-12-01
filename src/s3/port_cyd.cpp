@@ -15,7 +15,10 @@ static SPIClass sdSpi(VSPI);
 
 bool port::sdBegin() {
   sdSpi.begin(SD_SCK, SD_MISO, SD_MOSI, SD_CS);
-  return SD.begin(SD_CS, sdSpi, 20000000, "/sdcard", 10);
+  if (SD.begin(SD_CS, sdSpi, 20000000, "/sdcard", 10, true)) {
+    return true;
+  }
+  return SD.begin(SD_CS, sdSpi, 4000000, "/sdcard", 10, true);
 }
 
 bool port::sdSpace(uint64_t& total, uint64_t& used) {

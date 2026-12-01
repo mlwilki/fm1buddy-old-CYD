@@ -251,6 +251,7 @@ void board::begin() {
   usbState = 2;
   if (sdOk) {
     mkdir("/sdcard/fm1buddy", 0777);
+    mkdir("/sdcard/fm1", 0777);
     if (newLog()) {
       logToSd = true;
     }

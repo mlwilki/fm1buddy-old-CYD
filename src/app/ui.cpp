@@ -386,7 +386,7 @@ static void railStatus() {
   lv_obj_set_style_text_color(stFm1, color(!id ? t.dim : id->ota() ? t.knob[1]
                                                                    : t.accent),
                               0);
-  const char* name = !id ? "NO" : isSmk(id->model) ? "SMK"
+  const char* name = !id ? "--" : isSmk(id->model) ? "SMK"
                                                    : "FM-1";  // (what's on the hub: an FM-1, an SMK-37, none)
   if (strcmp(lv_label_get_text(stFm1), name)) {
     lv_label_set_text(stFm1, name);
@@ -500,7 +500,7 @@ static void build() {
   lv_obj_add_flag(stBat, LV_OBJ_FLAG_HIDDEN);
   lv_obj_add_flag(stBolt, LV_OBJ_FLAG_HIDDEN);
   lv_obj_set_style_margin_left(stBolt, -2, 0);
-  stFm1 = label(rail, "NO", &lv_font_montserrat_12, t.dim);
+  stFm1 = label(rail, "--", &lv_font_montserrat_12, t.dim);
 
   pageObj = ui::box(scr);
   lv_obj_set_size(pageObj, PAGE_W, SCREEN_H);
