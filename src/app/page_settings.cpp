@@ -200,10 +200,14 @@ void ui::settingsPage(lv_obj_t* page) {
   }
   lv_obj_add_event_cb(sw, hubAuto, LV_EVENT_VALUE_CHANGED, 0);
 
+#ifndef CYD_ESP32
   menuRow(body, LV_SYMBOL_USB "  USB disk", "SD card", diskStartPage);
   menuRow(body, LV_SYMBOL_USB "  On a computer", hal::computerMidi() ? "USB MIDI" : "Serial port", computerPage);
+#endif
   menuRow(body, LV_SYMBOL_SD_CARD "  About", FM1BUDDY_VERSION, aboutPage);
+#ifndef CYD_ESP32
   updateRow(body);
+#endif
 }
 
 // ----------------------------------------------------------------------------------------------- Wi-Fi ---

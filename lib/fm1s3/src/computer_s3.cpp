@@ -1,3 +1,5 @@
+#include <sdkconfig.h>
+#if CONFIG_IDF_TARGET_ESP32S3
 // USB MIDI for a computer (hal.h computerMidi): with a computer on the USB-C port at power-on and USB MIDI chosen, the
 // port is a USB MIDI device, "fm1buddy" (TinyUSB's MIDI device, added to the framework's USB device as its USBMIDI
 // does: that library itself drags in its USB host code, which clashes with ours), instead of the serial
@@ -90,3 +92,4 @@ uint32_t board::computerOut(const uint8_t* p, uint32_t n) {
   }
   return i;
 }
+#endif

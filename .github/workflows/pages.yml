@@ -36,7 +36,7 @@ jobs:
           tag=
           for t in $(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --json tagName -q '.[].tagName'); do
             if gh release download "$t" --repo "$GITHUB_REPOSITORY" --dir site/fw --clobber \
-              --pattern 'fm1buddy-cyd-s3*.bin' 2>/dev/null && [ -f site/fw/fm1buddy-cyd-s3.bin ]; then
+              --pattern 'fm1buddy-cyd-*.bin' 2>/dev/null && { [ -f site/fw/fm1buddy-cyd-esp32.bin ] || [ -f site/fw/fm1buddy-cyd-s3.bin ]; }; then
               tag=$t
               break
             fi
@@ -65,6 +65,21 @@ jobs:
             # the 3.5" board's, and the 4"'s, from the releases that have them
             board fm1buddy-cyd-s3-35.bin 'fm1buddy (3.5")' manifest-35.json
             board fm1buddy-cyd-s3-4.bin 'fm1buddy (4")' manifest-4.json
+            board_esp32() {  # file, name, manifest (classic ESP32: bootloader at 0x1000)
+              f=site/fw/$1
+              [ -f "$f" ] || return 0
+              b=${1%.bin}
+              tail -c +$((0x1000 + 1)) "$f" | head -c $((0x8000)) > "site/fw/$b-boot.bin"
+              tail -c +$((0xE000 + 1)) "$f" | head -c $((0x2000)) > "site/fw/$b-otadata.bin"
+              tail -c +$((0x10000 + 1)) "$f" > "site/fw/$b-app.bin"
+              jq -n --arg v "$tag" --arg name "$2" --arg b "$b" '{name: $name, version: $v,
+                new_install_prompt_erase: true, builds: [{chipFamily: "ESP32", parts: [
+                  {path: ($b + "-boot.bin"), offset: 4096},
+                  {path: ($b + "-otadata.bin"), offset: 57344},
+                  {path: ($b + "-app.bin"), offset: 65536}]}]}' > "site/fw/$3"
+              files=$(jq -c --arg k "$1" --arg v "$(sha256sum "$f" | cut -d' ' -f1)" '. + {($k): $v}' <<<"$files")
+            }
+            board_esp32 fm1buddy-cyd-esp32.bin 'fm1buddy (Classic CYD ESP32)' manifest-esp32.json
             jq -n --arg tag "$tag" --argjson files "$files" '{tag: $tag, files: $files}' > site/fw/version.json
             cat site/fw/version.json site/fw/manifest.json
           else

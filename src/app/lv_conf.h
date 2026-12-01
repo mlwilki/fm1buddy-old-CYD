@@ -5,7 +5,7 @@
 #define LV_COLOR_DEPTH 16
 
 // on the S3, LVGL's memory is a pool in PSRAM: the internal RAM is for Wi-Fi (and soon USB and Bluetooth)
-#ifdef ESP_PLATFORM
+#if defined(ESP_PLATFORM) && !defined(NO_PSRAM)
 #define LV_USE_STDLIB_MALLOC LV_STDLIB_BUILTIN
 #define LV_MEM_SIZE (1024 * 1024)
 #define LV_MEM_POOL_INCLUDE <esp_heap_caps.h>

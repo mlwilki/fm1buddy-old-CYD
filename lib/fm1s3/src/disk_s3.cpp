@@ -1,3 +1,5 @@
+#include <sdkconfig.h>
+#if CONFIG_IDF_TARGET_ESP32S3
 // USB disk mode (hal.h): the USB-C port as a USB drive, the SD card's sectors as they are (Arduino's USBMSC, on the
 // framework's TinyUSB device), for a computer. The app doesn't touch the card meanwhile (hal::sd() is 0), and the mode
 // ends with a restart, so the card is mounted again from scratch.
@@ -68,3 +70,4 @@ int hal::diskState() {
   return ejected ? DISK_EJECTED : tud_mounted() ? DISK_MOUNTED
                                                 : DISK_WAITING;
 }
+#endif

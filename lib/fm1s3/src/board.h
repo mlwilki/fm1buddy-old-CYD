@@ -1,6 +1,7 @@
 // The CYD-S3's own parts that the app's hal.h doesn't cover
 #pragma once
 
+#include <sdkconfig.h>
 #include <stdint.h>
 
 namespace board {
@@ -31,4 +32,10 @@ uint32_t computerOut(const uint8_t* packets, uint32_t n);
 void bleLoop();
 void blePause(bool on);
 uint32_t bleOut(int d, const uint8_t* packets, uint32_t n);
+#if !CONFIG_IDF_TARGET_ESP32S3
+// Classic ESP32 Serial USB-MIDI Host Bridge (bridge_esp32.cpp)
+bool bridgeActive();
+void bridgeLoop();
+void serialPoll(void (*onLine)(const char* line));
+#endif
 }  // namespace board

@@ -453,9 +453,11 @@ void ui::soundsPage(lv_obj_t* page) {
 
   // recording the FM-1's sound; all of its flash to the SD card, and back on one that doesn't start
   navRow(body, LV_SYMBOL_IMAGE "  Big Screen", "its firmwares only", mirrorPage, t.dim);
+#ifndef CYD_ESP32
   navRow(body, LV_SYMBOL_AUDIO "  Record audio", record::recording() ? "recording" : "", recordPage, t.knob[0]);
   navRow(body, devText(LV_SYMBOL_SAVE "  Back up the FM-1").c_str(), "", backupPage, t.dim);
   navRow(body, LV_SYMBOL_WARNING "  Unbrick", devText("FM-1 won't start?").c_str(), recoverStartPage, t.dim);
+#endif
 
   // the device
   std::string opts;
@@ -524,6 +526,12 @@ void ui::soundsPage(lv_obj_t* page) {
     } else if (asked && speaks.slots) {  // Felucca, and the firmwares built on it that kept its sample slots
       navRow(body, LV_SYMBOL_AUDIO "  Samples", "its sample slots", slotsPage, t.dim);
     } else if (asked && fm1::candidate(dev)) {
+#ifdef CYD_ESP32
+      std::string hint = speaks.sloop     ? "Backups, projects and sample slots need SLOOP 2.3 or later: update it from "
+                                            "Firmware (the Hub has it)."
+                         : speaks.felucca ? "SLOOP (on the Hub) adds backups and projects you can load from here."
+                                          : "";
+#else
       std::string hint = speaks.sloop     ? "Backups, projects and sample slots need SLOOP 2.3 or later: update it from "
                                             "Firmware (the Hub has it)."
                          : speaks.felucca ? devText(
@@ -531,6 +539,7 @@ void ui::soundsPage(lv_obj_t* page) {
                                                 "Back up the FM-1 (above) saves all of its flash, with any firmware.")
                          : speaks.share   ? ""
                                           : devText("Back up the FM-1 (above) saves all of its flash, with any firmware.");
+#endif
       if (!hint.empty()) {
         lv_obj_t* l = label(body, hint.c_str(), &lv_font_montserrat_12, t.dim);
         lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);

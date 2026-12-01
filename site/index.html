@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>fm1buddy</title>
-    <meta name="description" content="Install fm1buddy on the CYD-S3 touch screen, from the browser." />
+    <meta name="description" content="Install fm1buddy on the Classic 2.8&quot; CYD (ESP32) or Freenove CYD-S3 touch screen, from the browser." />
     <link rel="stylesheet" href="style.css" />
     <script type="importmap">
       { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
@@ -17,9 +17,9 @@
         <h1>fm1buddy</h1>
         <p class="lede">Switch the M-VAVE FM-1's firmware, and play it from USB and Bluetooth MIDI controllers, with no computer.</p>
         <p class="oss">
-          <a href="https://github.com/konsumer/fm1buddy"
-            ><svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" /></svg> Open source on GitHub</a
-          ><span>Free, GPL-3.0: read it, change it, build it yourself.</span>
+          <a href="https://github.com/mlwilki/fm1buddy-old-CYD"
+            ><svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" /></svg> Classic CYD fork on GitHub</a
+          ><span>Free, GPL-3.0 (fork of <a href="https://github.com/konsumer/fm1buddy">konsumer/fm1buddy</a>).</span>
         </p>
         <p id="release" class="release">Looking for the latest release…</p>
         <div class="video">
@@ -53,14 +53,20 @@
           <ol class="steps">
             <li><strong>Plug the board into the computer</strong>, straight in (not through the adapter). If it has an older fm1buddy on it, hold its <strong>BOOT</strong> button (on its back, next to the USB-C) while you plug it in.</li>
             <li>
-              <strong>Install:</strong> pick your board's screen, press the button, pick the board's port (<em>USB JTAG/serial debug unit</em>, or <em>usbmodem</em>), and confirm.
+              <strong>Install:</strong> pick your board's screen, press the button, pick the board's port (<em>CH340 / ttyUSB</em> for classic CYD ESP32, or <em>USB JTAG/serial debug unit</em> / <em>usbmodem</em> for CYD-S3), and confirm.
               <div class="board-switch" role="radiogroup" aria-label="the board's screen">
-                <button type="button" role="radio" aria-checked="true" data-board="s3">2.8"</button>
-                <button type="button" role="radio" aria-checked="false" data-board="s3-35">3.5"</button>
-                <button type="button" role="radio" aria-checked="false" data-board="s3-4">4"</button>
+                <button type="button" role="radio" aria-checked="true" data-board="cyd-esp32">2.8" Classic CYD (ESP32)</button>
+                <button type="button" role="radio" aria-checked="false" data-board="s3">2.8" S3</button>
+                <button type="button" role="radio" aria-checked="false" data-board="s3-35">3.5" S3</button>
+                <button type="button" role="radio" aria-checked="false" data-board="s3-4">4" S3</button>
               </div>
               <div class="actions">
-                <esp-web-install-button class="fw-s3">
+                <esp-web-install-button class="fw-cyd-esp32">
+                  <button slot="activate" class="button">Install on the 2.8" Classic CYD (ESP32)</button>
+                  <span slot="unsupported" class="note">This browser can't: use Chrome or Edge on a computer (or <a class="fw-cyd-esp32-bin" download>download the .bin</a> for esptool: <code>esptool.py --chip esp32 write_flash 0x0 fm1buddy-cyd-esp32.bin</code>).</span>
+                  <span slot="not-allowed" class="note">The page must be opened over https.</span>
+                </esp-web-install-button>
+                <esp-web-install-button class="fw-s3" hidden>
                   <button slot="activate" class="button">Install on the 2.8" CYD-S3</button>
                   <span slot="unsupported" class="note">This browser can't: use Chrome or Edge on a computer (or <a class="fw-s3-bin" download>download the .bin</a> for esptool: <code>esptool.py --chip esp32s3 write_flash 0x0 fm1buddy-cyd-s3.bin</code>).</span>
                   <span slot="not-allowed" class="note">The page must be opened over https.</span>
@@ -76,6 +82,7 @@
                   <span slot="not-allowed" class="note">The page must be opened over https.</span>
                 </esp-web-install-button>
               </div>
+              <p class="note"><strong>Classic CYD (ESP32-2432S028R):</strong> Works standalone for Wi-Fi Firmware Hub downloads to SD, Bluetooth LE MIDI, Touch X/Y &amp; 16-Pad controller, MIDI routing/clock/arp, and settings. Because classic ESP32 lacks native USB OTG host silicon, plug the CYD and FM-1/controllers into a computer running <code>python3 tools/cyd_bridge.py</code> to install <code>.fwsc</code> firmwares or route USB MIDI.</p>
               <p class="note">To update it later, plug it into the computer and install again: on a computer it's a serial port, no BOOT button needed.</p>
             </li>
             <li><strong>The SD card</strong> (FAT32): put it in. Firmwares go into its <code>fm1</code> folder: the board downloads them there itself, or copy <code>.fwsc</code> packages there on a computer.</li>
@@ -184,7 +191,7 @@ FM-1 ───────┘                 │
       </section>
     </main>
 
-    <footer class="wrap"><a id="source" href="https://github.com/konsumer/fm1buddy">Source, and how it works</a> · <a href="https://mutant.cloud/fm1buddy">See it on mutant.cloud</a> · GPL-3.0</footer>
+    <footer class="wrap"><a id="source" href="https://github.com/mlwilki/fm1buddy-old-CYD">Source (Classic CYD fork)</a> · <a href="https://github.com/konsumer/fm1buddy">Upstream</a> · <a href="https://mutant.cloud/fm1buddy">See it on mutant.cloud</a> · GPL-3.0</footer>
 
     <script type="module" src="app.js"></script>
   </body>

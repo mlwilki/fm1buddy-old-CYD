@@ -1,3 +1,5 @@
+#include <sdkconfig.h>
+#if CONFIG_IDF_TARGET_ESP32S3
 // USB audio in (hal.h audioIn): a TinyUSB host class driver of our own for a USB Audio Class 1 input, the FM-1's
 // (Felucca and the firmwares built on it, SLOOP among them, send their output as 16-bit stereo at 44.1 kHz on an
 // isochronous IN endpoint, one packet a millisecond). TinyUSB's host has no audio class: its MIDI driver takes the
@@ -292,3 +294,4 @@ uint32_t hal::audioRead(uint8_t* out, uint32_t max) {
   ringR = r + n;
   return n;
 }
+#endif

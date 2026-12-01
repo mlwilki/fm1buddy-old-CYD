@@ -1,3 +1,5 @@
+#include <sdkconfig.h>
+#if CONFIG_IDF_TARGET_ESP32S3
 // The USB-C port as the USB host, for MIDI devices on a hub (through a USB-C OTG adapter with a charging port):
 // TinyUSB's host (its hub and MIDI drivers), in a task of its own, handing the packets to midi.h.
 //
@@ -589,3 +591,4 @@ static void hostTask(void*) {
 void board::usbHostBegin() {
   xTaskCreatePinnedToCore(hostTask, "usbhost", 8192, 0, 5, 0, 1);
 }
+#endif

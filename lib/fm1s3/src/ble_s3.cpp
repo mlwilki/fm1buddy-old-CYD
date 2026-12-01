@@ -10,7 +10,9 @@
 #include <Arduino.h>
 #include <NimBLEDevice.h>
 #include <Preferences.h>
+#if CONFIG_IDF_TARGET_ESP32S3
 #include <freertos/ringbuf.h>
+#endif
 
 #include <atomic>
 
@@ -54,7 +56,51 @@ struct Ev {
   uint16_t conn;
 };
 
+#if CONFIG_IDF_TARGET_ESP32S3
 static RingbufHandle_t evq;
+#else
+#define EVQ_CAP 2048
+static uint8_t* evqBuf;
+static uint32_t evqW, evqR;
+static portMUX_TYPE evqMux = portMUX_INITIALIZER_UNLOCKED;
+
+static void evqPush(const uint8_t* src, uint16_t len) {
+  if (!evqBuf) return;
+  portENTER_CRITICAL(&evqMux);
+  if (evqW - evqR + 2 + len <= EVQ_CAP) {
+    uint8_t hdr[2] = {(uint8_t)(len & 0xFF), (uint8_t)(len >> 8)};
+    for (int i = 0; i < 2; i++) evqBuf[(evqW + i) & (EVQ_CAP - 1)] = hdr[i];
+    for (uint16_t i = 0; i < len; i++) evqBuf[(evqW + 2 + i) & (EVQ_CAP - 1)] = src[i];
+    evqW += 2 + len;
+  }
+  portEXIT_CRITICAL(&evqMux);
+}
+
+static bool evqPop(uint8_t* dst, size_t* outLen, size_t maxLen) {
+  if (!evqBuf) return false;
+  bool ok = false;
+  portENTER_CRITICAL(&evqMux);
+  if (evqW - evqR >= 2) {
+    uint16_t len = evqBuf[evqR & (EVQ_CAP - 1)] | ((uint16_t)evqBuf[(evqR + 1) & (EVQ_CAP - 1)] << 8);
+    if (len <= maxLen && evqW - evqR >= (uint32_t)(2 + len)) {
+      for (uint16_t i = 0; i < len; i++) dst[i] = evqBuf[(evqR + 2 + i) & (EVQ_CAP - 1)];
+      evqR += 2 + len;
+      *outLen = len;
+      ok = true;
+    } else {
+      evqR = evqW;
+    }
+  }
+  portEXIT_CRITICAL(&evqMux);
+  return ok;
+}
+
+static void evqClear() {
+  portENTER_CRITICAL(&evqMux);
+  evqR = evqW;
+  portEXIT_CRITICAL(&evqMux);
+}
+#endif
 static Preferences prefs;
 static bool want, up, searching, dirty, loaded;  // want: it's on (the switch); up: the stack runs
 // why it's stopped though it's on: Wi-Fi (they don't both fit), held (an FM-1 install), MIDI routing is off
@@ -105,7 +151,11 @@ static void ev(uint8_t type, uint8_t who, uint16_t conn = 0, const uint8_t* p = 
   if (n) {
     memcpy(b + sizeof e, p, n);
   }
+#if CONFIG_IDF_TARGET_ESP32S3
   xRingbufferSend(evq, b, sizeof e + n, 0);  // full: lost
+#else
+  evqPush(b, (uint16_t)(sizeof e + n));
+#endif
 }
 
 static int clientOf(const NimBLEClient* c) {
@@ -496,9 +546,15 @@ static void start() {
     hal::save("bluetooth", &off, 1);  // (not again at the next start)
     return;
   }
+#if CONFIG_IDF_TARGET_ESP32S3
   if (!evq) {
     evq = xRingbufferCreate(8192, RINGBUF_TYPE_NOSPLIT);
   }
+#else
+  if (!evqBuf) {
+    evqBuf = (uint8_t*)malloc(EVQ_CAP);
+  }
+#endif
   for (auto& k : cls) {
     k = {};
     k.peer = k.slot = -1;
@@ -544,11 +600,15 @@ static void stop() {
   for (int s = 0; s < SLOTS; s++) {
     release(s);
   }
+#if CONFIG_IDF_TARGET_ESP32S3
   size_t n;
   void* b;
   while ((b = xRingbufferReceive(evq, &n, 0))) {  // what came in before it stopped
     vRingbufferReturnItem(evq, b);
   }
+#else
+  evqClear();
+#endif
   dirty = true;
   hal::log("ble: off");
 }
@@ -557,7 +617,12 @@ static void stop() {
 static void pump() {
   size_t n;
   uint8_t* b;
+#if CONFIG_IDF_TARGET_ESP32S3
   for (int budget = 32; budget && (b = (uint8_t*)xRingbufferReceive(evq, &n, 0)); budget--) {
+#else
+  uint8_t itemBuf[sizeof(Ev) + EV_DATA];
+  for (int budget = 32; budget && (b = itemBuf, evqPop(itemBuf, &n, sizeof itemBuf)); budget--) {
+#endif
     Ev e;
     memcpy(&e, b, sizeof e);
     const uint8_t* p = b + sizeof e;
@@ -596,7 +661,9 @@ static void pump() {
         decode(k.slot, p, n);
       }
     }
+#if CONFIG_IDF_TARGET_ESP32S3
     vRingbufferReturnItem(evq, b);
+#endif
   }
   midi::service(MIDI_USB, MIDI_TOUCH);
   for (int s = 0; s < SLOTS; s++) {

@@ -10,7 +10,9 @@
 #include <ff.h>
 #include <mbedtls/platform.h>
 #include <mbedtls/sha256.h>
+#if CONFIG_IDF_TARGET_ESP32S3
 #include <soc/rtc_cntl_reg.h>
+#endif
 #include <sys/stat.h>
 
 #include <algorithm>
@@ -105,7 +107,9 @@ static TaskHandle_t mainTask;
 // (board::usbBegin)
 static int usbState;
 #define USB_WAIT 1600  // ms from power-on: a computer on the port has said so by then
+#if CONFIG_IDF_TARGET_ESP32S3
 static bool hostTestNow;
+#endif
 // lines said before that's known: then they go where the log goes (the SD card, or the serial port)
 static std::vector<std::pair<uint32_t, std::string>>* early;
 
@@ -118,7 +122,13 @@ static void writeLine(const char* line, uint32_t ms) {
     return;
   }
   if (!logToSd) {
+#if !CONFIG_IDF_TARGET_ESP32S3
+    if (!board::bridgeActive()) {
+      Serial.println(line);
+    }
+#else
     Serial.println(line);
+#endif
   } else if (FILE* f = fopen(logFile, "a")) {
     fprintf(f, "%7.1f %s\n", ms / 1000.0, line);
     fclose(f);
@@ -202,7 +212,9 @@ void hal::log(const char* fmt, ...) {
   portEXIT_CRITICAL(&logMux);
 }
 
+#if CONFIG_IDF_TARGET_ESP32S3
 static void usbKnown();
+#endif
 
 // the lines said before the log had a place
 static void earlyLines() {
@@ -235,6 +247,18 @@ void board::begin() {
   tlsKeep();
   sdOk = port::sdBegin();
   WiFi.mode(WIFI_OFF);
+#if !CONFIG_IDF_TARGET_ESP32S3
+  usbState = 2;
+  if (sdOk) {
+    mkdir("/sdcard/fm1buddy", 0777);
+    if (newLog()) {
+      logToSd = true;
+    }
+  }
+  earlyLines();
+  hal::log(APP_NAME ": sd %s, serial bridge, last reset: %d", sdOk ? "mounted" : "none", (int)esp_reset_reason());
+  logCrash();
+#else
   disk = diskFlag == DISK_MODE && sdOk;
   diskFlag = 0;
   if (disk) {  // the card is the computer's: nothing here touches it, no log on it
@@ -254,8 +278,10 @@ void board::begin() {
     }
     usbKnown();
   }
+#endif
 }
 
+#if CONFIG_IDF_TARGET_ESP32S3
 // a computer on the port or not, known now: where the log goes, recovery mode
 static void usbKnown() {
   bool test = hostTestNow;
@@ -341,6 +367,14 @@ void board::loop() {
     esp_restart();
   }
 }
+#else
+void board::usbBegin() {}
+
+void board::loop() {
+  board::bridgeLoop();
+  flushLog();
+}
+#endif
 
 void board::hostTestStart(const char* script) {
   strlcpy(hostScript, script ? script : "", sizeof hostScript);
@@ -712,15 +746,22 @@ bool hal::listDir(const char* path, void (*fn)(const char* name, uint32_t size, 
       fn(fi.fname, 0, 0, true, arg);
       continue;
     }
-    struct tm tm = {};  // (as ESP-IDF's stat makes st_mtime)
-    tm.tm_mday = fi.fdate & 0x1F;
-    tm.tm_mon = ((fi.fdate >> 5) & 0xF) - 1;
-    tm.tm_year = (fi.fdate >> 9) + 80;
-    tm.tm_sec = (fi.ftime & 0x1F) * 2;
-    tm.tm_min = (fi.ftime >> 5) & 0x3F;
-    tm.tm_hour = fi.ftime >> 11;
-    tm.tm_isdst = -1;
-    fn(fi.fname, fi.fsize, (uint32_t)mktime(&tm), false, arg);
+    int y = ((fi.fdate >> 9) & 0x7F) + 1980;
+    int m = (fi.fdate >> 5) & 0xF;
+    int day = fi.fdate & 0x1F;
+    if (m < 1) m = 1;
+    if (day < 1) day = 1;
+    y -= (m <= 2);
+    int era = (y >= 0 ? y : y - 399) / 400;
+    unsigned yoe = (unsigned)(y - era * 400);
+    unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + day - 1;
+    unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    int32_t days = era * 146097 + (int32_t)doe - 719468;
+    uint32_t secs = (days > 0 ? (uint32_t)days : 0U) * 86400U +
+                    (uint32_t)(fi.ftime >> 11) * 3600U +
+                    (uint32_t)((fi.ftime >> 5) & 0x3F) * 60U +
+                    (uint32_t)(fi.ftime & 0x1F) * 2U;
+    fn(fi.fname, fi.fsize, secs, false, arg);
   }
   f_closedir(&d);
   if (r != FR_OK) {

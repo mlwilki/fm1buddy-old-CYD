@@ -17,4 +17,10 @@ bool rotated();
 void toScreen(int px, int py, int& x, int& y);
 // a point on the screen, as the panel has it (toScreen's other way round: LVGL takes a turned panel's own pixels)
 void fromScreen(int x, int y, int& px, int& py);
+#ifdef CYD_ESP32
+// stream a full RGB565 little-endian screenshot to Serial without allocating a 150 KB snapshot buffer
+void shotToSerial();
+// inspect or live-adjust panel settings (st/ili, inv, bgr, flip, reset)
+void panelCmd(const char* arg);
+#endif
 }  // namespace display

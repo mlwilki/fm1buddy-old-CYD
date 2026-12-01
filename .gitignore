@@ -8,3 +8,4 @@ src/idf_component.yml*
 compile_commands.json
 .cache/
 __pycache__
+backup-*.bin

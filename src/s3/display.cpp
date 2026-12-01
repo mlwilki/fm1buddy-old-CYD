@@ -408,6 +408,282 @@ void display::fromScreen(int x, int y, int& px, int& py) {
   py = y;
 }
 
+#elif defined(CYD_ESP32)
+
+// --------------------------------------------------------------------------- Classic 2.8" CYD (SPI2 / HSPI) ---
+// ESP32-2432S028R USB-C: ILI9341_2 (or ST7789 on some batches) on SPI2_HOST IOMUX pins (14/12/13/15), DC=2, BL=21.
+// Uses a single 20-row DMA partial buffer (12.8 KB) to preserve internal SRAM on 0-PSRAM ESP32.
+#include <Preferences.h>
+#include <driver/gpio.h>
+#include <driver/spi_master.h>
+
+#define CYD_BUF_ROWS 20
+#define CYD_BUF_BYTES (SCREEN_W * CYD_BUF_ROWS * 2)
+
+struct PanelCfg {
+  uint8_t driver;  // 0: ILI9341_2, 1: ST7789
+  uint8_t madctl;  // default 0x28 (MV | BGR landscape)
+  uint8_t inv;     // 0: INVOFF (0x20), 1: INVON (0x21)
+};
+
+static PanelCfg panelCfg = {0, 0x28, 0};
+static spi_device_handle_t spiDev;
+static lv_display_t* dispHandle;
+static volatile bool capturing;
+
+static void dcCmd(uint8_t c, const uint8_t* d = nullptr, size_t n = 0) {
+  gpio_set_level((gpio_num_t)LCD_DC, 0);
+  spi_transaction_t t = {};
+  t.length = 8;
+  t.tx_data[0] = c;
+  t.flags = SPI_TRANS_USE_TXDATA;
+  spi_device_polling_transmit(spiDev, &t);
+  if (n) {
+    gpio_set_level((gpio_num_t)LCD_DC, 1);
+    size_t off = 0;
+    while (off < n) {
+      size_t k = n - off > 4 ? 4 : n - off;
+      spi_transaction_t td = {};
+      td.length = k * 8;
+      td.flags = SPI_TRANS_USE_TXDATA;
+      memcpy(td.tx_data, d + off, k);
+      spi_device_polling_transmit(spiDev, &td);
+      off += k;
+    }
+  }
+}
+
+static void applyPanelMode() {
+  dcCmd(panelCfg.inv ? 0x21 : 0x20);
+  dcCmd(0x36, &panelCfg.madctl, 1);
+}
+
+static void loadPanelCfg() {
+  Preferences p;
+  p.begin("fm1buddy", true);
+  if (p.getBytesLength("cydpanel") == sizeof(PanelCfg)) {
+    p.getBytes("cydpanel", &panelCfg, sizeof(PanelCfg));
+  }
+  p.end();
+}
+
+static void savePanelCfg() {
+  Preferences p;
+  p.begin("fm1buddy", false);
+  p.putBytes("cydpanel", &panelCfg, sizeof(PanelCfg));
+  p.end();
+}
+
+static void panelInit() {
+  if (panelCfg.driver == 1) {
+    // ST7789 init sequence
+    dcCmd(0x01);  // SWRESET
+    delay(150);
+    dcCmd(0x11);  // SLPOUT
+    delay(120);
+    static const uint8_t colmod = 0x55;
+    static const uint8_t porch[] = {0x0C, 0x0C, 0x00, 0x33, 0x33};
+    static const uint8_t gctrl = 0x35;
+    static const uint8_t vcom = 0x19;
+    static const uint8_t lcm = 0x2C;
+    static const uint8_t vdvvrh = 0x01;
+    static const uint8_t vrhs = 0x12;
+    static const uint8_t vdvs = 0x20;
+    static const uint8_t frctrl = 0x0F;
+    static const uint8_t pwctrl[] = {0xA4, 0xA1};
+    static const uint8_t pgam[] = {0xD0, 0x04, 0x0D, 0x11, 0x13, 0x2B, 0x3F, 0x54, 0x4C, 0x18, 0x0D, 0x0B, 0x1F, 0x23};
+    static const uint8_t ngam[] = {0xD0, 0x04, 0x0C, 0x11, 0x13, 0x2C, 0x3F, 0x44, 0x51, 0x2F, 0x1F, 0x1F, 0x20, 0x23};
+    dcCmd(0x3A, &colmod, 1);
+    dcCmd(0xB2, porch, sizeof porch);
+    dcCmd(0xB7, &gctrl, 1);
+    dcCmd(0xBB, &vcom, 1);
+    dcCmd(0xC0, &lcm, 1);
+    dcCmd(0xC2, &vdvvrh, 1);
+    dcCmd(0xC3, &vrhs, 1);
+    dcCmd(0xC4, &vdvs, 1);
+    dcCmd(0xC6, &frctrl, 1);
+    dcCmd(0xD0, pwctrl, sizeof pwctrl);
+    dcCmd(0xE0, pgam, sizeof pgam);
+    dcCmd(0xE1, ngam, sizeof ngam);
+    applyPanelMode();
+    dcCmd(0x29);  // DISPON
+    delay(20);
+    return;
+  }
+
+  // ILI9341_2 init sequence (verified from this CYD board's factory firmware)
+  dcCmd(0x01);  // SWRESET
+  delay(120);
+  static const uint8_t cf[] = {0x00, 0xC1, 0x30};
+  static const uint8_t ed[] = {0x64, 0x03, 0x12, 0x81};
+  static const uint8_t e8[] = {0x85, 0x00, 0x78};
+  static const uint8_t cb[] = {0x39, 0x2C, 0x00, 0x34, 0x02};
+  static const uint8_t f7 = 0x20;
+  static const uint8_t ea[] = {0x00, 0x00};
+  static const uint8_t c0 = 0x10;
+  static const uint8_t c1 = 0x00;
+  static const uint8_t c5[] = {0x30, 0x30};
+  static const uint8_t c7 = 0xB7;
+  static const uint8_t colmod = 0x55;
+  static const uint8_t b1[] = {0x00, 0x1A};
+  static const uint8_t b6[] = {0x08, 0x82, 0x27};
+  static const uint8_t f2 = 0x00;
+  static const uint8_t gam = 0x01;
+  static const uint8_t e0[] = {0x0F, 0x2A, 0x28, 0x08, 0x0E, 0x08, 0x54, 0xA9, 0x43, 0x0A, 0x0F, 0x00, 0x00, 0x00, 0x00};
+  static const uint8_t e1[] = {0x00, 0x15, 0x17, 0x07, 0x11, 0x06, 0x2B, 0x56, 0x3C, 0x05, 0x10, 0x0F, 0x3F, 0x3F, 0x0F};
+  dcCmd(0xCF, cf, sizeof cf);
+  dcCmd(0xED, ed, sizeof ed);
+  dcCmd(0xE8, e8, sizeof e8);
+  dcCmd(0xCB, cb, sizeof cb);
+  dcCmd(0xF7, &f7, 1);
+  dcCmd(0xEA, ea, sizeof ea);
+  dcCmd(0xC0, &c0, 1);
+  dcCmd(0xC1, &c1, 1);
+  dcCmd(0xC5, c5, sizeof c5);
+  dcCmd(0xC7, &c7, 1);
+  dcCmd(0x3A, &colmod, 1);
+  dcCmd(0xB1, b1, sizeof b1);
+  dcCmd(0xB6, b6, sizeof b6);
+  dcCmd(0xF2, &f2, 1);
+  dcCmd(0x26, &gam, 1);
+  dcCmd(0xE0, e0, sizeof e0);
+  dcCmd(0xE1, e1, sizeof e1);
+  applyPanelMode();
+  dcCmd(0x11);  // SLPOUT
+  delay(120);
+  dcCmd(0x29);  // DISPON
+  delay(20);
+}
+
+static void flush(lv_display_t* d, const lv_area_t* a, uint8_t* px) {
+  const int w = lv_area_get_width(a), h = lv_area_get_height(a);
+  const size_t n = (size_t)w * h;
+  if (capturing && a->x1 == 0 && a->x2 == SCREEN_W - 1) {
+    Serial.write(px, n * 2);
+  }
+  uint16_t* p16 = (uint16_t*)px;
+  for (size_t i = 0; i < n; i++) {
+    uint16_t c = p16[i];
+    p16[i] = (uint16_t)((c >> 8) | (c << 8));
+  }
+  const uint8_t ca[4] = {(uint8_t)(a->x1 >> 8), (uint8_t)a->x1, (uint8_t)(a->x2 >> 8), (uint8_t)a->x2};
+  const uint8_t ra[4] = {(uint8_t)(a->y1 >> 8), (uint8_t)a->y1, (uint8_t)(a->y2 >> 8), (uint8_t)a->y2};
+  dcCmd(0x2A, ca, sizeof ca);
+  dcCmd(0x2B, ra, sizeof ra);
+  dcCmd(0x2C);
+  gpio_set_level((gpio_num_t)LCD_DC, 1);
+  spi_transaction_t t = {};
+  t.length = n * 16;
+  t.tx_buffer = px;
+  spi_device_polling_transmit(spiDev, &t);
+  lv_display_flush_ready(d);
+}
+
+lv_display_t* display::begin() {
+  hal::backlight(0);
+  loadPanelCfg();
+  gpio_config_t dc = {};
+  dc.pin_bit_mask = 1ULL << LCD_DC;
+  dc.mode = GPIO_MODE_OUTPUT;
+  gpio_config(&dc);
+  gpio_set_level((gpio_num_t)LCD_DC, 1);
+
+  spi_bus_config_t b = {};
+  b.miso_io_num = LCD_MISO;
+  b.mosi_io_num = LCD_MOSI;
+  b.sclk_io_num = LCD_SCK;
+  b.quadwp_io_num = -1;
+  b.quadhd_io_num = -1;
+  b.max_transfer_sz = CYD_BUF_BYTES;
+  b.flags = SPICOMMON_BUSFLAG_MASTER | SPICOMMON_BUSFLAG_IOMUX_PINS;
+  if (spi_bus_initialize(SPI2_HOST, &b, SPI_DMA_CH_AUTO) != ESP_OK) {
+    hal::log("screen: SPI2 bus init failed");
+  }
+  spi_device_interface_config_t cfg = {};
+  cfg.mode = 0;
+  cfg.clock_speed_hz = 40000000;
+  cfg.spics_io_num = LCD_CS;
+  cfg.queue_size = 1;
+  if (spi_bus_add_device(SPI2_HOST, &cfg, &spiDev) != ESP_OK) {
+    hal::log("screen: SPI2 device add failed");
+  }
+  panelInit();
+
+  dispHandle = lv_display_create(SCREEN_W, SCREEN_H);
+  void* buf = heap_caps_malloc(CYD_BUF_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+  lv_display_set_buffers(dispHandle, buf, NULL, CYD_BUF_BYTES, LV_DISPLAY_RENDER_MODE_PARTIAL);
+  lv_display_set_flush_cb(dispHandle, flush);
+  return dispHandle;
+}
+
+void display::sleep() {
+  dcCmd(0x28);  // DISPOFF
+  dcCmd(0x10);  // SLPIN
+}
+
+bool display::rotated() {
+  return false;
+}
+
+void display::toScreen(int px, int py, int& x, int& y) {
+  x = py;
+  y = SCREEN_H - 1 - px;
+}
+
+void display::fromScreen(int x, int y, int& px, int& py) {
+  px = SCREEN_H - 1 - y;
+  py = x;
+}
+
+void display::shotToSerial() {
+  if (!dispHandle) {
+    Serial.println("NOSHOT");
+    return;
+  }
+  Serial.printf("SHOT %d %d\n", SCREEN_W, SCREEN_H);
+  capturing = true;
+  lv_obj_invalidate(lv_screen_active());
+  lv_refr_now(dispHandle);
+  capturing = false;
+  Serial.flush();
+}
+
+void display::panelCmd(const char* arg) {
+  if (!arg || !*arg) {
+    Serial.printf("PANEL %s madctl=0x%02X inv=%u\n", panelCfg.driver ? "ST7789" : "ILI9341", panelCfg.madctl,
+                  (unsigned)panelCfg.inv);
+    return;
+  }
+  if (!strcmp(arg, "st")) {
+    panelCfg.driver = 1;
+    panelInit();
+  } else if (!strcmp(arg, "ili")) {
+    panelCfg.driver = 0;
+    panelInit();
+  } else if (!strcmp(arg, "inv")) {
+    panelCfg.inv ^= 1;
+    applyPanelMode();
+  } else if (!strcmp(arg, "bgr")) {
+    panelCfg.madctl ^= 0x08;
+    applyPanelMode();
+  } else if (!strcmp(arg, "flip")) {
+    panelCfg.madctl ^= 0xC0;
+    applyPanelMode();
+  } else if (!strcmp(arg, "reset")) {
+    panelCfg = {0, 0x28, 0};
+    panelInit();
+  } else {
+    Serial.println("panel [st|ili|inv|bgr|flip|reset]");
+    return;
+  }
+  savePanelCfg();
+  if (dispHandle) {
+    lv_obj_invalidate(lv_screen_active());
+  }
+  Serial.printf("PANEL %s madctl=0x%02X inv=%u\n", panelCfg.driver ? "ST7789" : "ILI9341", panelCfg.madctl,
+                (unsigned)panelCfg.inv);
+}
+
 #else
 
 // ------------------------------------------------------------------------------ the 2.8" and the 4" (SPI) ---

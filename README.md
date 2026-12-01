@@ -1,4 +1,23 @@
-# fm1buddy
+# fm1buddy (`mlwilki/fm1buddy-old-CYD`)
+
+This fork adds support for the **classic 2.8" CYD (`ESP32-2432S028R`, CH340 USB-C, 4 MB Flash, 0 PSRAM)** alongside the original `ESP32-S3` CYD targets from [`konsumer/fm1buddy`](https://github.com/konsumer/fm1buddy).
+
+## Classic 2.8" CYD (`cyd-esp32`)
+
+- **Hardware:** `ESP32-D0WD-V3`, `ILI9341_2` SPI2 LCD (`SCK=14, MISO=12, MOSI=13, CS=15, DC=2, BL=21`), `XPT2046` resistive touch (`CLK=25, MISO=39, MOSI=32, CS=33, IRQ=36`), `VSPI` microSD (`CS=5, SCK=18, MISO=19, MOSI=23`), active-low RGB LED (`R=4, G=16, B=17`).
+- **Web Installer:** <https://mlwilki.github.io/fm1buddy-old-CYD/> (select **2.8" Classic CYD (ESP32)**)
+- **Build & Flash:**
+  ```sh
+  pio run -e cyd-esp32 -t upload
+  ```
+- **USB-Serial MIDI Host Bridge (for FM-1 firmware installs & USB MIDI on Classic CYD):** Because the classic ESP32 lacks native USB OTG host silicon, plug both the CYD and the M-VAVE FM-1 (or USB MIDI controllers) into a Linux computer and run:
+  ```sh
+  python3 tools/cyd_bridge.py --port /dev/ttyUSB0
+  ```
+  Standalone features (Wi-Fi Firmware Hub downloads to SD, Bluetooth LE MIDI, Touch X/Y + 16-Pad controller, MIDI routing/clock/arp) work directly on the board without a computer.
+- **Panel / screenshot CLI:** `PORT=/dev/ttyUSB0 python3 tools/s3.py shot screen.bmp` and `PORT=/dev/ttyUSB0 python3 tools/s3.py panel [st7789|ili9341|inv0|inv1|bgr0|bgr1|flip|save|reset]`.
+
+---
 
 [![video](https://img.youtube.com/vi/mT8rAArBcnE/hqdefault.jpg)](https://www.youtube.com/watch?v=mT8rAArBcnE)
 

@@ -2,7 +2,9 @@
 #include "touch.h"
 
 #include <Arduino.h>
+#ifndef CYD_ESP32
 #include <Wire.h>
+#endif
 #include <driver/gpio.h>
 
 #include "hal.h"
@@ -206,6 +208,97 @@ int touch::read(Point* out, int max) {
 
 void touch::sleep() {
   // (hal::sleep doesn't sleep on this board yet)
+}
+
+bool touch::regGet(uint8_t, uint8_t&) {
+  return false;
+}
+
+bool touch::regSet(uint8_t, uint8_t) {
+  return false;
+}
+
+#elif defined(CYD_ESP32)
+
+// ------------------------------------------------------------------------------- Classic CYD XPT2046 (bit-banged) ---
+// GPIO bit-banged SPI keeps both hardware SPI hosts (SPI2 TFT and SPI3 SD) free of contention.
+#include <hal/gpio_ll.h>
+
+static uint16_t xptXfer(uint8_t cmd) {
+  uint16_t v = 0;
+  for (int i = 7; i >= 0; i--) {
+    digitalWrite(XPT_MOSI, (cmd >> i) & 1);
+    digitalWrite(XPT_CLK, 1);
+    esp_rom_delay_us(1);
+    digitalWrite(XPT_CLK, 0);
+    esp_rom_delay_us(1);
+  }
+  digitalWrite(XPT_MOSI, 0);
+  for (int i = 0; i < 16; i++) {
+    digitalWrite(XPT_CLK, 1);
+    esp_rom_delay_us(1);
+    v = (uint16_t)((v << 1) | (digitalRead(XPT_MISO) ? 1 : 0));
+    digitalWrite(XPT_CLK, 0);
+    esp_rom_delay_us(1);
+  }
+  return (v >> 3) & 0x0FFF;
+}
+
+static int med3(int a, int b, int c) {
+  if (a > b) std::swap(a, b);
+  if (b > c) std::swap(b, c);
+  if (a > b) std::swap(a, b);
+  return b;
+}
+
+void touch::begin() {
+  gpio_hold_dis((gpio_num_t)TFT_BL);
+  pinMode(XPT_CS, OUTPUT);
+  digitalWrite(XPT_CS, 1);
+  pinMode(XPT_CLK, OUTPUT);
+  digitalWrite(XPT_CLK, 0);
+  pinMode(XPT_MOSI, OUTPUT);
+  digitalWrite(XPT_MOSI, 0);
+  pinMode(XPT_MISO, INPUT);
+  pinMode(XPT_IRQ, INPUT);
+  readyAt = millis() + 50;
+}
+
+int touch::read(Point* out, int max) {
+  if (max < 1 || (int32_t)(millis() - readyAt) < 0 || digitalRead(XPT_IRQ)) {
+    return 0;
+  }
+  digitalWrite(XPT_CS, 0);
+  int z1 = xptXfer(0xB1);
+  int z2 = xptXfer(0xC1);
+  int z = z1 + 4095 - z2;
+  if (z < 350) {
+    xptXfer(0x90);  // power down ADC, re-enable PENIRQ
+    digitalWrite(XPT_CS, 1);
+    return 0;
+  }
+  int xs[3], ys[3];
+  for (int i = 0; i < 3; i++) {
+    xs[i] = xptXfer(0xD1);
+    ys[i] = xptXfer(i == 2 ? 0x90 : 0x91);
+  }
+  digitalWrite(XPT_CS, 1);
+  if (digitalRead(XPT_IRQ)) {
+    return 0;  // released during read
+  }
+  int rx = med3(xs[0], xs[1], xs[2]);
+  int ry = med3(ys[0], ys[1], ys[2]);
+  // Portrait pixels (240x320) matching display::toScreen(): x = py, y = 239 - px
+  out[0].x = (int16_t)constrain(239 - (rx - 300) * 239 / 3500, 0, 239);
+  out[0].y = (int16_t)constrain(((4095 - ry) - 300) * 319 / 3500, 0, 319);
+  out[0].id = 0;
+  out[0].weight = (uint8_t)constrain((z - 300) / 10, 16, 255);
+  out[0].area = 2;
+  return 1;
+}
+
+void touch::sleep() {
+  // XPT_IRQ wakes ESP32 via EXT0 while PENIRQ stays armed
 }
 
 bool touch::regGet(uint8_t, uint8_t&) {

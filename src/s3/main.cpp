@@ -195,6 +195,24 @@ void hal::sleep() {
   hal::log("sleep: not on the JC4827W543C yet");
   return;
 #endif
+#ifdef CYD_ESP32
+  hal::log("sleep: until the screen is touched");
+  board::logNow();
+  touchStop = true;
+  for (uint32_t t = millis(); !touchStopped && millis() - t < 500;) {
+    delay(1);
+  }
+  touch::sleep();
+  display::sleep();
+  ledcDetach(TFT_BL);
+  pinMode(TFT_BL, OUTPUT);
+  digitalWrite(TFT_BL, !TFT_BACKLIGHT_ON);
+  gpio_hold_en((gpio_num_t)TFT_BL);
+  gpio_deep_sleep_hold_en();
+  esp_sleep_enable_ext0_wakeup((gpio_num_t)XPT_IRQ, 0);
+  Serial.flush();
+  esp_deep_sleep_start();
+#else
   hal::log("sleep: until the screen is touched");
   board::logNow();
   touchStop = true;  // (its I2C is touch::sleep's now: once it has let go of it)
@@ -215,6 +233,7 @@ void hal::sleep() {
   esp_sleep_enable_ext0_wakeup((gpio_num_t)TOUCH_INT, 0);
   Serial.flush();
   esp_deep_sleep_start();
+#endif
 }
 
 static uint32_t tick() {
@@ -222,6 +241,9 @@ static uint32_t tick() {
 }
 
 void setup() {
+#ifdef CYD_ESP32
+  Serial.setRxBufferSize(4096);
+#endif
   Serial.begin(115200);
   // the screen first, and the app's frame on it (ui::frame): then the rest
   hal::log("boot: screen at %u ms", (unsigned)millis());
@@ -256,7 +278,96 @@ void setup() {
 // the serial console (tools/s3.py): "shot" sends the screen (SHOT w h, then w*h RGB565 pixels, little-endian),
 // "tap x y" touches it for a moment, "drag x1 y1 x2 y2" slides a finger across it, "log" prints the SD card's log, "cat path" / "ls path" a file or folder on it, "host [script]" restarts as the USB host for 40 s (and runs script: board.h), "crash" crashes (the next start logs it), "disk" restarts as a USB disk (back once the computer ejects it), "sleep" sleeps (hal::sleep), "usbmidi" restarts as USB MIDI for the
 // computer (until it sends the SysEx that brings the serial port back: computer_s3.cpp)
+static void runConsoleLine(const char* line) {
+  int x, y, x2, y2;
+  if (!strcmp(line, "log")) {
+    board::printLog();
+  } else if (!strncmp(line, "cat ", 4)) {
+    board::printFile(line + 4);
+  } else if (!strcmp(line, "ls") || !strncmp(line, "ls ", 3)) {
+    board::printDir(line[2] ? line + 3 : "");
+  } else if (!strncmp(line, "host", 4) && (!line[4] || line[4] == ' ')) {
+    board::hostTestStart(line[4] ? line + 5 : "");
+  } else if (!strcmp(line, "crash")) {
+    abort();  // (to test the crash report: hal_s3.cpp logCrash)
+  } else if (!strcmp(line, "disk")) {
+    if (hal::sd() && !jobs::running) {
+      hal::diskModeSet(true);  // (restarts as a USB disk for this computer, and back once it's ejected)
+    } else {
+      Serial.println(hal::sd() ? "BUSY" : "NOSD");
+    }
+  } else if (!strcmp(line, "bat")) {
+    // the battery's voltage (BAT_ADC, halved by the board): 40 readings over 2 s, in mV at the pin
+#ifndef BAT_ADC
+    Serial.println("NOBAT");
+#else
+    int lo = 99999, hi = 0;
+    long sum = 0;
+    for (int i = 0; i < 40; i++) {
+      int mv = analogReadMilliVolts(BAT_ADC);
+      lo = min(lo, mv);
+      hi = max(hi, mv);
+      sum += mv;
+      delay(50);
+    }
+    Serial.printf("BAT pin %d..%d mV, avg %ld (battery about %ld mV)\n", lo, hi, sum / 40, sum / 20);
+#endif
+  } else if (sscanf(line, "touch %d", &x) == 1) {
+    touchLogUntil = millis() + x * 1000u;  // (the touch task logs them meanwhile: the app runs on)
+    touchLo[0] = touchLo[1] = 9999, touchHi[0] = touchHi[1] = -1;
+  } else if (!strcmp(line, "treg")) {
+    // the touch panel's settings (FT6336: 0x80-0x8F thresholds and rates, 0xA0-0xAF mode and ids)
+    for (int r : {0x80, 0xA0}) {
+      Serial.printf("TREG %02X:", r);
+      for (int i = 0; i < 16; i++) {
+        uint8_t v;
+        Serial.printf(touch::regGet(r + i, v) ? " %02X" : " --", v);
+      }
+      Serial.println();
+    }
+  } else if (sscanf(line, "tset %x %x", &x, &y) == 2) {
+    uint8_t v = 0;
+    bool ok = touch::regSet(x, y) && touch::regGet(x, v);
+    Serial.printf("TSET %02X = %02X%s\n", x, v, ok ? "" : " (failed)");
+  } else if (!strcmp(line, "sleep")) {
+    hal::sleep();
+  } else if (!strcmp(line, "usbmidi")) {
+    hal::computerMidiSet(true);  // (restarts as USB MIDI for this computer)
+#ifdef CYD_ESP32
+  } else if (!strcmp(line, "panel") || !strncmp(line, "panel ", 6)) {
+    display::panelCmd(line[5] ? line + 6 : "");
+  } else if (!strcmp(line, "shot")) {
+    display::shotToSerial();
+#else
+  } else if (!strcmp(line, "shot")) {
+    lv_draw_buf_t* d = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB565);
+    if (d) {
+      Serial.printf("SHOT %d %d\n", W, H);
+      for (int r = 0; r < H; r++) {
+        Serial.write(d->data + r * d->header.stride, W * 2);
+      }
+      Serial.flush();
+      lv_draw_buf_destroy(d);
+    } else {
+      Serial.println("NOSHOT");
+    }
+#endif
+  } else if (sscanf(line, "drag %d %d %d %d", &x, &y, &x2, &y2) == 4) {
+    tapX = x, tapY = y, toX = x2, toY = y2;
+    dragAt = millis();
+    tapUntil = dragAt + 400;
+  } else if (sscanf(line, "tap %d %d", &x, &y) == 2) {
+    tapX = x;
+    tapY = y;
+    dragAt = 0;
+    tapUntil = millis() + 80;
+  }
+}
+
 static void console() {
+#ifdef CYD_ESP32
+  board::serialPoll(runConsoleLine);
+#else
   static char line[160];
   static uint8_t n;
   // > 0: once the port is the USB host (Serial.end()), available() says -1
@@ -270,83 +381,9 @@ static void console() {
     }
     line[n] = 0;
     n = 0;
-    int x, y, x2, y2;
-    if (!strcmp(line, "log")) {
-      board::printLog();
-    } else if (!strncmp(line, "cat ", 4)) {
-      board::printFile(line + 4);
-    } else if (!strcmp(line, "ls") || !strncmp(line, "ls ", 3)) {
-      board::printDir(line[2] ? line + 3 : "");
-    } else if (!strncmp(line, "host", 4) && (!line[4] || line[4] == ' ')) {
-      board::hostTestStart(line[4] ? line + 5 : "");
-    } else if (!strcmp(line, "crash")) {
-      abort();  // (to test the crash report: hal_s3.cpp logCrash)
-    } else if (!strcmp(line, "disk")) {
-      if (hal::sd() && !jobs::running) {
-        hal::diskModeSet(true);  // (restarts as a USB disk for this computer, and back once it's ejected)
-      } else {
-        Serial.println(hal::sd() ? "BUSY" : "NOSD");
-      }
-    } else if (!strcmp(line, "bat")) {
-      // the battery's voltage (BAT_ADC, halved by the board): 40 readings over 2 s, in mV at the pin
-#ifndef BAT_ADC
-      Serial.println("NOBAT");
-#else
-      int lo = 99999, hi = 0;
-      long sum = 0;
-      for (int i = 0; i < 40; i++) {
-        int mv = analogReadMilliVolts(BAT_ADC);
-        lo = min(lo, mv);
-        hi = max(hi, mv);
-        sum += mv;
-        delay(50);
-      }
-      Serial.printf("BAT pin %d..%d mV, avg %ld (battery about %ld mV)\n", lo, hi, sum / 40, sum / 20);
-#endif
-    } else if (sscanf(line, "touch %d", &x) == 1) {
-      touchLogUntil = millis() + x * 1000u;  // (the touch task logs them meanwhile: the app runs on)
-      touchLo[0] = touchLo[1] = 9999, touchHi[0] = touchHi[1] = -1;
-    } else if (!strcmp(line, "treg")) {
-      // the touch panel's settings (FT6336: 0x80-0x8F thresholds and rates, 0xA0-0xAF mode and ids)
-      for (int r : {0x80, 0xA0}) {
-        Serial.printf("TREG %02X:", r);
-        for (int i = 0; i < 16; i++) {
-          uint8_t v;
-          Serial.printf(touch::regGet(r + i, v) ? " %02X" : " --", v);
-        }
-        Serial.println();
-      }
-    } else if (sscanf(line, "tset %x %x", &x, &y) == 2) {
-      uint8_t v = 0;
-      bool ok = touch::regSet(x, y) && touch::regGet(x, v);
-      Serial.printf("TSET %02X = %02X%s\n", x, v, ok ? "" : " (failed)");
-    } else if (!strcmp(line, "sleep")) {
-      hal::sleep();
-    } else if (!strcmp(line, "usbmidi")) {
-      hal::computerMidiSet(true);  // (restarts as USB MIDI for this computer)
-    } else if (!strcmp(line, "shot")) {
-      lv_draw_buf_t* d = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB565);
-      if (d) {
-        Serial.printf("SHOT %d %d\n", W, H);
-        for (int r = 0; r < H; r++) {
-          Serial.write(d->data + r * d->header.stride, W * 2);
-        }
-        Serial.flush();
-        lv_draw_buf_destroy(d);
-      } else {
-        Serial.println("NOSHOT");
-      }
-    } else if (sscanf(line, "drag %d %d %d %d", &x, &y, &x2, &y2) == 4) {
-      tapX = x, tapY = y, toX = x2, toY = y2;
-      dragAt = millis();
-      tapUntil = dragAt + 400;
-    } else if (sscanf(line, "tap %d %d", &x, &y) == 2) {
-      tapX = x;
-      tapY = y;
-      dragAt = 0;
-      tapUntil = millis() + 80;
-    }
+    runConsoleLine(line);
   }
+#endif
 }
 
 // the host test's script (board::hostTestScript): one step at a time
